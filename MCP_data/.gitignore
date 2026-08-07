@@ -1,0 +1,9 @@
+# Tajné údaje – nikdy do gitu!
+.env
+scripts/.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
