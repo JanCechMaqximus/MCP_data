@@ -18,5 +18,14 @@ Krátké body: *problém → řešení / ponaučení.*
 ## Nápady na zlepšení oproti dnešku
 - Dnešní skript stahuje VŠECHNY řádky a agreguje v pandas → pomalé. Agregaci (počty po měsících a nástrojích) lze udělat rovnou v SQL (`GROUP BY`), takže se přenáší jen malý výsledek → mnohem rychlejší. Tohle je hlavní přínos MCP verze.
 
+## Technické záludnosti (řešeno)
+- `mcp 2.0.0` přejmenovalo vnitřní moduly (zrušen `mcp.server.fastmcp`, místo toho
+  `mcp.server.mcpserver.MCPServer`). Náš server je psaný na FastMCP z řady 1.x →
+  v requirements držíme `mcp>=1.29.0,<2`. Projev chyby: v Claude „gita — failed,
+  Server disconnected".
+- `from __future__ import annotations` v souboru serveru rozbíjí generování schémat
+  nástrojů (pydantic neumí resolvovat typy jako `DatabaseName`). NEPOUŽÍVAT v tomto
+  souboru.
+
 ## Bezpečnost
 - Ve stávajícím `python_sql.pyw` je **DB heslo natvrdo v kódu** (plain text). Pokud se ty skripty někdy commitnou do GitHubu, heslo unikne. V MCP verzi držíme heslo jen v `.env` (gitignored). Doporučení: heslo po čase změnit, protože už bylo v běžných souborech.

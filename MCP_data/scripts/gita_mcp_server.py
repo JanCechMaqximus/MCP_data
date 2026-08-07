@@ -11,8 +11,6 @@ Přihlašovací údaje se načítají ze souboru .env (viz .env.example), nikdy 
 napsané přímo v kódu.
 """
 
-from __future__ import annotations
-
 import json
 import os
 import re
