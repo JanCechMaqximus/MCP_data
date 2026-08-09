@@ -2,6 +2,10 @@
 .env
 scripts/.env
 
+# Místní cache – obsahuje e-maily uživatelů (osobní data), nepatří do gitu
+data/
+*.db
+
 # Python
 __pycache__/
 *.pyc

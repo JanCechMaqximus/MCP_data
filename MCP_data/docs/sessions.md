@@ -5,6 +5,33 @@ Nejnovější nahoře.
 
 ---
 
+## 2026-08-07 (večer) — kde navázat příště
+
+**Stav:** Server `gita` běží v Claude Desktopu a odpovídá (ověřeno: lehký dotaz OK,
+těžký dotaz s DISTINCT+doména přes celou tabulku → timeout — proto dává smysl cache).
+
+**Domluvený plán (postavit po krocích):**
+1. **Cache** `gita_cache.db` (SQLite) s předpočítanými tabulkami: měsíční uživatelé a
+   requesty za Gitu 3 / Gitu 4 / dohromady (unikátní lidi napříč oběma = DISTINCT email),
+   rozpad Deník `@vlp.cz` / Magazíny `@astrosat.cz`, měsíční počty nástrojů, tabulka
+   uživatelů s „poprvé viděn". Server rozšířit o nástroje: číst z cache + aktualizovat cache
+   (jen nové/aktuální měsíce, uzavřené se nemění).
+2. **Živý artifact pro CEO** — dvě tabulky (Deník, Magazíny) jako ve slajdech
+   `VLM_AI_28.7.26`: uživatelé a requesty po měsících, Gita 3+4. Čte z cache (rychlé),
+   ukazuje datum poslední aktualizace + tlačítko obnovit.
+3. **Skill** — příručka: definice (doména = Deník/Magazíny, nový/aktivní uživatel, seznam
+   nástrojů) + postup (nejdřív cache, na zbytek živě do DB).
+
+**Otevřená otázka na příště:** synchronizace cache ručně, nebo automaticky (naplánovaná
+úloha, např. každé ráno)?
+
+**Důležité vstupy od Honzy (uloženo i v lessons):**
+- CEO tabulka „Celkem" u uživatelů = UNIKÁTNÍ lidé napříč Gita 3+4 (ne součet!).
+- Deník = `@vlp.cz`, Magazíny = `@astrosat.cz`.
+- Podklady: `output_data.xlsx` (historické tabulky Gita 3), slajdy `VLM_AI_28.7.26*.pdf`.
+
+**Drobnost:** commit s opravou (mcp<2) je zatím jen lokálně — až bude čas, `git push`.
+
 ## 2026-08-07 — Založení projektu + první MCP server
 
 **Co se udělalo:**

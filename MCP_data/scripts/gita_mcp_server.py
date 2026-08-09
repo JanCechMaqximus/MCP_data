@@ -22,6 +22,8 @@ from dotenv import load_dotenv
 from mcp.server.fastmcp import FastMCP
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+import gita_cache as gcache  # lehká místní cache (SQLite)
+
 # Načti .env ze stejné složky jako tento skript (i když se spustí odjinud)
 load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
 
@@ -157,6 +159,22 @@ class RunQueryInput(BaseModel):
     database: DatabaseName = Field(..., description="Kterou databázi: 'gita3' nebo 'gita4'.")
     sql: str = Field(..., description="Čtecí SQL dotaz (SELECT/SHOW/DESCRIBE/EXPLAIN/WITH).", min_length=1)
     max_rows: Optional[int] = Field(default=200, description="Maximální počet vrácených řádků.", ge=1, le=5000)
+    response_format: ResponseFormat = Field(default=ResponseFormat.MARKDOWN, description="Formát výstupu.")
+
+
+class CacheRefreshInput(BaseModel):
+    """Vstup pro ruční aktualizaci cache."""
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    database: DatabaseName = Field(..., description="Kterou databázi aktualizovat: 'gita3' nebo 'gita4'.")
+    months_back: int = Field(
+        default=2, description="Kolik posledních měsíců přepočítat (včetně aktuálního). Malé číslo = rychlé.",
+        ge=1, le=6)
+
+
+class CacheQueryInput(BaseModel):
+    """Vstup pro čtení z cache (rychlé, nesahá do databáze)."""
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    sql: str = Field(..., description="Čtecí SELECT/WITH dotaz nad cache. Tabulky: monthly_user, monthly_tool, view v_user_month (se sloupcem segment: denik/magaziny/jine).", min_length=1)
     response_format: ResponseFormat = Field(default=ResponseFormat.MARKDOWN, description="Formát výstupu.")
 
 
@@ -312,6 +330,120 @@ def gita_run_query(params: RunQueryInput) -> str:
     finally:
         if conn:
             conn.close()
+
+
+@mcp.tool(
+    name="gita_cache_status",
+    annotations={"title": "Stav cache", "readOnlyHint": True,
+                 "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+)
+def gita_cache_status() -> str:
+    """Ukáže, co je v místní cache: za které měsíce jsou data u Gity 3 a 4 a kdy
+    proběhla poslední aktualizace.
+
+    Returns:
+        str: Markdown přehled stavu cache.
+    """
+    try:
+        cache = gcache.open_cache()
+        st = gcache.status(cache)
+        cache.close()
+        lines = ["# Stav místní cache", ""]
+        for db, info in st.items():
+            if info["pocet_mesicu"]:
+                lines.append(
+                    f"- **{db}**: {info['pocet_mesicu']} měsíců "
+                    f"({info['od']} – {info['do']}), "
+                    f"poslední aktualizace {info['posledni_synchronizace']}")
+            else:
+                lines.append(f"- **{db}**: zatím prázdné (data se ještě nestáhla)")
+        return "\n".join(lines)
+    except Exception as e:  # noqa: BLE001
+        return _handle_db_error(e)
+
+
+@mcp.tool(
+    name="gita_cache_refresh",
+    annotations={"title": "Aktualizovat cache z databáze", "readOnlyHint": False,
+                 "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+)
+def gita_cache_refresh(params: CacheRefreshInput) -> str:
+    """Dotáhne z databáze do cache posledních N měsíců (ručně, na vyžádání).
+
+    Přepočítá jen aktuální a několik posledních měsíců (uzavřené starší měsíce se
+    nemění, ty už v cache jsou). Pro prvotní naplnění celé historie slouží samostatný
+    postup, tenhle nástroj je na běžnou průběžnou aktualizaci.
+
+    Args:
+        params (CacheRefreshInput):
+            - database (str): 'gita3' nebo 'gita4'
+            - months_back (int): kolik posledních měsíců přepočítat (1–6, výchozí 2)
+
+    Returns:
+        str: Které měsíce se aktualizovaly a kolik uživatelů/nástrojů se uložilo.
+    """
+    conn = None
+    try:
+        cur_m = gcache.current_month()
+        months = gcache.months_range(
+            _shift_month(cur_m, -(params.months_back - 1)), cur_m)
+        cache = gcache.open_cache()
+        conn = _connect(params.database.value)
+        results = []
+        for mo in months:
+            r = gcache.sync_month(cache, conn, params.database.value, mo)
+            results.append((mo, r["users"], r["tools"]))
+        cache.close()
+        lines = [f"# Cache aktualizována ({params.database.value})", ""]
+        for mo, u, t in results:
+            lines.append(f"- {mo}: {u} uživatelů, {t} nástrojů")
+        return "\n".join(lines)
+    except Exception as e:  # noqa: BLE001
+        return _handle_db_error(e)
+    finally:
+        if conn:
+            conn.close()
+
+
+@mcp.tool(
+    name="gita_cache_query",
+    annotations={"title": "Číst z cache (rychlé)", "readOnlyHint": True,
+                 "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+)
+def gita_cache_query(params: CacheQueryInput) -> str:
+    """Spustí rychlý čtecí dotaz nad místní cache (nesahá do databáze).
+
+    K dispozici jsou tabulky:
+      - monthly_user(database, month, email, requests)
+      - monthly_tool(database, month, tool, requests)
+      - v_user_month: jako monthly_user + sloupec 'segment' (denik/magaziny/jine)
+
+    Args:
+        params (CacheQueryInput):
+            - sql (str): čtecí SELECT/WITH dotaz
+            - response_format (str): 'markdown' nebo 'json'
+
+    Returns:
+        str: Výsledek dotazu (markdown tabulka nebo JSON).
+    """
+    try:
+        cache = gcache.open_cache()
+        rows = gcache.run_read_only(cache, params.sql)
+        cache.close()
+        if not rows:
+            return "_(dotaz nevrátil žádné řádky)_"
+        if params.response_format == ResponseFormat.JSON:
+            return json.dumps(rows, indent=2, ensure_ascii=False, default=str)
+        return _rows_to_markdown(rows)
+    except Exception as e:  # noqa: BLE001
+        return f"Chyba: {e}"
+
+
+def _shift_month(month: str, delta: int) -> str:
+    """Posune 'YYYY-MM' o delta měsíců (může být záporné)."""
+    y, m = map(int, month.split("-"))
+    idx = y * 12 + (m - 1) + delta
+    return f"{idx // 12:04d}-{idx % 12 + 1:02d}"
 
 
 if __name__ == "__main__":
