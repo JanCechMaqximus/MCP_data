@@ -5,6 +5,26 @@ Nejnovější nahoře.
 
 ---
 
+## 2026-08-09 — cache + živý CEO artifact hotové
+
+**Hotovo:**
+- Cache (bod 1) postavena, historie Gity 3 naplněna (33 měsíců, 12/23–8/26), commity na GitHubu.
+- Server rozšířen o `gita_cache_status`, `gita_cache_refresh`, `gita_cache_query`.
+- **Živý artifact „gita-ceo-statistiky"** (bod 2) FUNGUJE: tabulky Deník/Magazíny,
+  uživatelé a requesty po měsících, sloupce Gita 3/4/celkem, čte z cache.
+- Vyřešené záludnosti artifactu: kódování → přidat `<meta charset="utf-8">`;
+  nástroj vrací data jako `{"result":"<json>"}` → v JS parsovat přes helper `toArray`.
+- Definice D/M: podle **domény** (@vlp.cz / @astrosat.cz). Pozor: Honzovy staré CEO
+  slajdy byly ručně „učesané", takže se od syrových čísel z DB liší (to je OK).
+
+**Zbývá:**
+- Bod 3: **skill** (příručka: definice + postupy — nový/aktivní uživatel, seznam
+  nástrojů, doména = D/M, workflow „nejdřív cache, na zbytek živě do DB").
+- Gita 4: po povolení firewallu spustit `naplnit_cache.bat` → G4 sloupce v artifactu naskočí.
+- Běžná aktualizace: „aktualizuj data" → `gita_cache_refresh`, pak v artifactu Reload.
+
+---
+
 ## 2026-08-07 (večer) — kde navázat příště
 
 **Stav:** Server `gita` běží v Claude Desktopu a odpovídá (ověřeno: lehký dotaz OK,
