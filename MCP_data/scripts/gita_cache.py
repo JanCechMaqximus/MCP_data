@@ -62,6 +62,25 @@ LEFT JOIN tool t ON lmp.tool_id = t.id
 """
 _TOOL_LABEL = f"COALESCE(t.name, {_REQUEST_TYPE_CASE})"
 
+# --- Gita 4 má jinou strukturu: jedna tabulka na nástroj -------------------
+# Mapování tabulka -> název nástroje (názvy sladěné s Gitou 3, kde to jde).
+GITA4_TOOL_TABLES = {
+    "title_generation_requests": "Titulky ke článku",
+    "titles_clickbait_generation_requests": "Titulky clickbait",
+    "perex_generation_requests": "Perex ke článku",
+    "summary_generation_requests": "Sumarizace ke článku",
+    "quiz_generation_requests": "Kvízy k článkům",
+    "paywall_generation_requests": "Text k paywall",
+    "translation_requests": "Překlad",
+    "context_completion_requests": "Kontext & Doplnění",
+    "aio_socials_generation_requests": "Texty na soc. sítě",
+    "monitoring_summary_requests": "Monitoring souhrn",
+    "stock_image_search_requests": "PhotoBanks",
+    "canva_generation_requests": "Canva",
+    "canva_video_generation_requests": "Canva video",
+    "video_generation_requests": "Video",
+}
+
 
 # --- Schéma cache -----------------------------------------------------------
 
@@ -139,12 +158,20 @@ def current_month() -> str:
 def sync_month(cache: sqlite3.Connection, db_conn, database: str, month: str) -> Dict[str, int]:
     """Dosype (přepíše) data jednoho měsíce dané databáze do cache.
 
-    db_conn je otevřené pymysql spojení k příslušné DB (gita3/gita4).
+    db_conn je otevřené pymysql spojení k příslušné DB. Podle 'database' zvolí
+    správné schéma (Gita 3 = jedna tabulka request; Gita 4 = tabulka na nástroj).
     Vrací počty zapsaných řádků {'users': .., 'tools': ..}.
     """
     start, end = month_bounds(month)
+    if database == "gita4":
+        user_rows, tool_rows = _read_gita4_month(db_conn, start, end)
+    else:
+        user_rows, tool_rows = _read_gita3_month(db_conn, start, end)
+    _write_month(cache, database, month, user_rows, tool_rows)
+    return {"users": len(user_rows), "tools": len(tool_rows)}
 
-    # 1) uživatelé + jejich počty requestů za měsíc
+
+def _read_gita3_month(db_conn, start, end):
     with db_conn.cursor() as cur:
         cur.execute(
             "SELECT LOWER(u.email) AS email, COUNT(*) AS requests "
@@ -154,8 +181,6 @@ def sync_month(cache: sqlite3.Connection, db_conn, database: str, month: str) ->
             (start, end),
         )
         user_rows = [(r[0], int(r[1])) for r in cur.fetchall() if r[0]]
-
-    # 2) nástroje + počty requestů za měsíc
     with db_conn.cursor() as cur:
         cur.execute(
             f"SELECT {_TOOL_LABEL} AS tool, COUNT(*) AS requests "
@@ -165,8 +190,42 @@ def sync_month(cache: sqlite3.Connection, db_conn, database: str, month: str) ->
             (start, end),
         )
         tool_rows = [(str(r[0]), int(r[1])) for r in cur.fetchall()]
+    return user_rows, tool_rows
 
-    # zápis do cache (idempotentně: nejdřív smaž daný měsíc, pak vlož)
+
+def _read_gita4_month(db_conn, start, end):
+    """Gita 4: posbírá requesty ze všech tabulek nástrojů a spojí je na users.email."""
+    # union všech tabulek nástrojů (user_id, created_at), filtr na měsíc uvnitř
+    uparts, uargs = [], []
+    for tbl in GITA4_TOOL_TABLES:
+        uparts.append(f"SELECT user_id, created_at FROM {tbl} "
+                      f"WHERE created_at >= %s AND created_at < %s")
+        uargs += [start, end]
+    union = " UNION ALL ".join(uparts)
+
+    with db_conn.cursor() as cur:
+        cur.execute(
+            f"SELECT LOWER(u.email) AS email, COUNT(*) AS requests "
+            f"FROM ({union}) x JOIN users u ON x.user_id = u.id "
+            f"GROUP BY LOWER(u.email)",
+            uargs,
+        )
+        user_rows = [(r[0], int(r[1])) for r in cur.fetchall() if r[0]]
+
+    # nástroje: počet za měsíc pro každou tabulku zvlášť
+    tparts, targs = [], []
+    for tbl, label in GITA4_TOOL_TABLES.items():
+        tparts.append(f"SELECT %s AS tool, COUNT(*) AS requests FROM {tbl} "
+                      f"WHERE created_at >= %s AND created_at < %s")
+        targs += [label, start, end]
+    with db_conn.cursor() as cur:
+        cur.execute(" UNION ALL ".join(tparts), targs)
+        tool_rows = [(str(r[0]), int(r[1])) for r in cur.fetchall() if int(r[1]) > 0]
+    return user_rows, tool_rows
+
+
+def _write_month(cache, database, month, user_rows, tool_rows):
+    """Zapíše (idempotentně) data měsíce do cache."""
     cache.execute("DELETE FROM monthly_user WHERE database=? AND month=?", (database, month))
     cache.executemany(
         "INSERT INTO monthly_user(database, month, email, requests) VALUES (?,?,?,?)",
@@ -182,7 +241,21 @@ def sync_month(cache: sqlite3.Connection, db_conn, database: str, month: str) ->
         (database, month, datetime.now().isoformat(timespec="seconds")),
     )
     cache.commit()
-    return {"users": len(user_rows), "tools": len(tool_rows)}
+
+
+def db_month_range(db_conn, database: str):
+    """Zjistí první a poslední měsíc s daty v databázi (podle schématu)."""
+    if database == "gita4":
+        parts = [f"SELECT created_at FROM {t}" for t in GITA4_TOOL_TABLES]
+        sql = ("SELECT DATE_FORMAT(MIN(created_at),'%Y-%m'), "
+               "DATE_FORMAT(MAX(created_at),'%Y-%m') FROM ("
+               + " UNION ALL ".join(parts) + ") x")
+    else:
+        sql = ("SELECT DATE_FORMAT(MIN(created_at),'%Y-%m'), "
+               "DATE_FORMAT(MAX(created_at),'%Y-%m') FROM request")
+    with db_conn.cursor() as cur:
+        cur.execute(sql)
+        return cur.fetchone()
 
 
 # --- Čtení z cache ----------------------------------------------------------

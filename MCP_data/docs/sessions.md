@@ -17,11 +17,15 @@ Nejnovější nahoře.
 - Definice D/M: podle **domény** (@vlp.cz / @astrosat.cz). Pozor: Honzovy staré CEO
   slajdy byly ručně „učesané", takže se od syrových čísel z DB liší (to je OK).
 
-**Zbývá:**
-- Bod 3: **skill** (příručka: definice + postupy — nový/aktivní uživatel, seznam
-  nástrojů, doména = D/M, workflow „nejdřív cache, na zbytek živě do DB").
+**Bod 3 (skill) HOTOVO:** skill `gita-statistiky` uložený a aktivní (definice + SQL
+postupy pro cache i živou DB, workflow „nejdřív cache"). Ověřen recept na nové uživatele.
+Kopie v repu: `MCP_data/skill/gita-statistiky/SKILL.md`.
+
+**Všechny 3 body hotové.** Zbývá jen občasná údržba:
+- Poslední commit (`192fb0c`) poslat na GitHub: `git push`.
 - Gita 4: po povolení firewallu spustit `naplnit_cache.bat` → G4 sloupce v artifactu naskočí.
 - Běžná aktualizace: „aktualizuj data" → `gita_cache_refresh`, pak v artifactu Reload.
+- Zrušit starý GitHub token z chatu (přihlášení jede přes gh CLI).
 
 ---
 

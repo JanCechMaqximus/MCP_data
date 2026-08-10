@@ -36,15 +36,6 @@ def connect(prefix: str):
     )
 
 
-def db_month_range(conn):
-    """Zjistí první a poslední měsíc s daty v databázi."""
-    with conn.cursor() as cur:
-        cur.execute("SELECT DATE_FORMAT(MIN(created_at),'%Y-%m'), "
-                    "DATE_FORMAT(MAX(created_at),'%Y-%m') FROM request")
-        lo, hi = cur.fetchone()
-    return lo, hi
-
-
 def main():
     print("=" * 60)
     print("  PRVOTNÍ NAPLNĚNÍ CACHE HISTORIÍ GITY")
@@ -65,7 +56,7 @@ def main():
             continue
 
         try:
-            lo, hi = db_month_range(conn)
+            lo, hi = gcache.db_month_range(conn, database)
             if not lo:
                 print(f"[{database}] žádná data.")
                 continue
@@ -76,6 +67,8 @@ def main():
                 print(f"   [{i:>2}/{len(months)}] {mo}: "
                       f"{r['users']:>4} uživatelů, {r['tools']:>2} nástrojů")
             print(f"[{database}] HOTOVO.")
+        except Exception as e:  # noqa: BLE001
+            print(f"[{database}] CHYBA (přeskakuji): {e}")
         finally:
             conn.close()
 
