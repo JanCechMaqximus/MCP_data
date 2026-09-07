@@ -10,8 +10,9 @@ předpočítanou po měsících. Dvě hlavní tabulky:
       Z toho se dá spočítat: aktivní uživatelé po měsících (i unikátní napříč
       Gita 3+4), noví uživatelé (první výskyt), rozpad Deník/Magazíny podle domény.
 
-  monthly_tool(database, month, tool, requests)
-      – počty requestů podle nástroje a měsíce (tvůj SUMA_MONTH).
+  monthly_tool(database, month, tool, segment, requests)
+      – počty requestů podle nástroje, měsíce a segmentu (denik/magaziny/jine).
+      Součet přes segmenty = celkové využití nástroje za měsíc (tvůj SUMA_MONTH).
 
 Uzavřené (minulé) měsíce se nemění, takže se počítají jen jednou. Aktuální měsíc
 se přepočítá při každé aktualizaci.
@@ -62,6 +63,11 @@ LEFT JOIN tool t ON lmp.tool_id = t.id
 """
 _TOOL_LABEL = f"COALESCE(t.name, {_REQUEST_TYPE_CASE})"
 
+# Odvození segmentu z domény e-mailu (u = tabulka uživatelů, alias `u`).
+_SEG_CASE = ("CASE WHEN LOWER(u.email) LIKE '%@vlp.cz' THEN 'denik' "
+             "WHEN LOWER(u.email) LIKE '%@astrosat.cz' THEN 'magaziny' "
+             "ELSE 'jine' END")
+
 # --- Gita 4 má jinou strukturu: jedna tabulka na nástroj -------------------
 # Mapování tabulka -> název nástroje (názvy sladěné s Gitou 3, kde to jde).
 GITA4_TOOL_TABLES = {
@@ -108,8 +114,9 @@ CREATE TABLE IF NOT EXISTS monthly_tool (
     database TEXT NOT NULL,
     month    TEXT NOT NULL,
     tool     TEXT NOT NULL,
+    segment  TEXT NOT NULL DEFAULT 'jine',   -- denik | magaziny | jine
     requests INTEGER NOT NULL,
-    PRIMARY KEY (database, month, tool)
+    PRIMARY KEY (database, month, tool, segment)
 );
 CREATE TABLE IF NOT EXISTS sync_meta (
     database  TEXT NOT NULL,
@@ -135,6 +142,11 @@ def open_cache(path: str = DEFAULT_CACHE_PATH) -> sqlite3.Connection:
     os.makedirs(os.path.dirname(path), exist_ok=True)
     conn = sqlite3.connect(path)
     conn.row_factory = sqlite3.Row
+    # Migrace: starší cache měla monthly_tool bez sloupce 'segment'.
+    cols = [r[1] for r in conn.execute("PRAGMA table_info(monthly_tool)").fetchall()]
+    if cols and "segment" not in cols:
+        conn.execute("DROP TABLE monthly_tool")
+        conn.commit()
     conn.executescript(_SCHEMA)
     conn.commit()
     return conn
@@ -195,13 +207,15 @@ def _read_gita3_month(db_conn, start, end):
         user_rows = [(r["email"], int(r["requests"])) for r in cur.fetchall() if r["email"]]
     with db_conn.cursor() as cur:
         cur.execute(
-            f"SELECT {_TOOL_LABEL} AS tool, COUNT(*) AS requests "
+            f"SELECT {_TOOL_LABEL} AS tool, {_SEG_CASE} AS segment, COUNT(*) AS requests "
             f"{_REQUEST_JOINS} "
+            f"JOIN security__user u ON r.user_id = u.id "
             f"WHERE r.created_at >= %s AND r.created_at < %s "
-            f"GROUP BY tool",
+            f"GROUP BY tool, segment",
             (start, end),
         )
-        tool_rows = [(str(r["tool"]), int(r["requests"])) for r in cur.fetchall()]
+        tool_rows = [(str(r["tool"]), str(r["segment"]), int(r["requests"]))
+                     for r in cur.fetchall()]
     return user_rows, tool_rows
 
 
@@ -229,12 +243,14 @@ def _read_gita4_month(db_conn, start, end):
     tparts, targs = [], []
     for tbl, label in GITA4_TOOL_TABLES.items():
         dc = _g4_date(tbl)
-        tparts.append(f"SELECT %s AS tool, COUNT(*) AS requests FROM {tbl} "
-                      f"WHERE {dc} >= %s AND {dc} < %s")
+        tparts.append(f"SELECT %s AS tool, {_SEG_CASE} AS segment, COUNT(*) AS requests "
+                      f"FROM {tbl} x JOIN users u ON x.user_id = u.id "
+                      f"WHERE x.{dc} >= %s AND x.{dc} < %s GROUP BY segment")
         targs += [label, start, end]
     with db_conn.cursor() as cur:
         cur.execute(" UNION ALL ".join(tparts), targs)
-        tool_rows = [(str(r["tool"]), int(r["requests"])) for r in cur.fetchall() if int(r["requests"]) > 0]
+        tool_rows = [(str(r["tool"]), str(r["segment"]), int(r["requests"]))
+                     for r in cur.fetchall() if int(r["requests"]) > 0]
     return user_rows, tool_rows
 
 
@@ -247,8 +263,8 @@ def _write_month(cache, database, month, user_rows, tool_rows):
     )
     cache.execute("DELETE FROM monthly_tool WHERE database=? AND month=?", (database, month))
     cache.executemany(
-        "INSERT INTO monthly_tool(database, month, tool, requests) VALUES (?,?,?,?)",
-        [(database, month, t, c) for t, c in tool_rows],
+        "INSERT INTO monthly_tool(database, month, tool, segment, requests) VALUES (?,?,?,?,?)",
+        [(database, month, t, s, c) for t, s, c in tool_rows],
     )
     cache.execute(
         "INSERT OR REPLACE INTO sync_meta(database, month, synced_at) VALUES (?,?,?)",

@@ -5,6 +5,16 @@ Formát verzí: `MAJOR.MINOR.PATCH` (velká změna . nová funkce . oprava).
 
 ---
 
+## [0.3.0] — 2026-09-07
+- `monthly_tool` má nově sloupec `segment` (denik/magaziny/jine) — umožňuje
+  rozpad využití nástrojů po segmentech, ne jen dohromady.
+  - Nový PK `(database, month, tool, segment)`; v `open_cache` migrace, která
+    starou tabulku bez segmentu jednorázově zahodí (doplní se při syncu).
+  - `_read_gita3_month` a `_read_gita4_month` u nástrojů joinují na uživatele
+    a odvozují segment z domény e-mailu (`_SEG_CASE`).
+- Vyžaduje restart serveru + přepočet cache (`naplnit_cache.bat` pro plnou
+  historii, nebo `gita_cache_refresh` pro poslední měsíce).
+
 ## [0.2.2] — 2026-09-07
 - Cache Gity 4 nově zahrnuje i `audio_transcriptions` („Z audio do textu") a
   `clickbait_check_requests` („Kontrola clickbait") — dřív chyběly, takže Gita 4

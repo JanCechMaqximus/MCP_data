@@ -415,7 +415,7 @@ def gita_cache_query(params: CacheQueryInput) -> str:
 
     K dispozici jsou tabulky:
       - monthly_user(database, month, email, requests)
-      - monthly_tool(database, month, tool, requests)
+      - monthly_tool(database, month, tool, segment, requests)
       - v_user_month: jako monthly_user + sloupec 'segment' (denik/magaziny/jine)
 
     Args:
