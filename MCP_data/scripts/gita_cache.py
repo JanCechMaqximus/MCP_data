@@ -64,8 +64,10 @@ LEFT JOIN tool t ON lmp.tool_id = t.id
 _TOOL_LABEL = f"COALESCE(t.name, {_REQUEST_TYPE_CASE})"
 
 # Odvození segmentu z domény e-mailu (u = tabulka uživatelů, alias `u`).
-_SEG_CASE = ("CASE WHEN LOWER(u.email) LIKE '%@vlp.cz' THEN 'denik' "
-             "WHEN LOWER(u.email) LIKE '%@astrosat.cz' THEN 'magaziny' "
+# Pozor: tyto CASE se dosazují do dotazů s parametry %s, takže literální '%'
+# v LIKE musí být zdvojené ('%%'), jinak to pymysql bere jako formátovací znak.
+_SEG_CASE = ("CASE WHEN LOWER(u.email) LIKE '%%@vlp.cz' THEN 'denik' "
+             "WHEN LOWER(u.email) LIKE '%%@astrosat.cz' THEN 'magaziny' "
              "ELSE 'jine' END")
 
 # --- Gita 4 má jinou strukturu: jedna tabulka na nástroj -------------------
@@ -79,7 +81,7 @@ GITA4_TOOL_TABLES = {
     "paywall_generation_requests": "Text k paywall",
     "translation_requests": "Překlad",
     "context_completion_requests": "Kontext & Doplnění",
-    "aio_socials_generation_requests": "Texty na soc. sítě",
+    "aio_socials_generation_requests": "AiO Socials",
     "monitoring_summary_requests": "Monitoring souhrn",
     "stock_image_search_requests": "PhotoBanks",
     "canva_generation_requests": "Canva",
