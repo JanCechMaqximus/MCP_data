@@ -5,6 +5,27 @@ Formát verzí: `MAJOR.MINOR.PATCH` (velká změna . nová funkce . oprava).
 
 ---
 
+## [0.2.2] — 2026-09-07
+- Cache Gity 4 nově zahrnuje i `audio_transcriptions` („Z audio do textu") a
+  `clickbait_check_requests` („Kontrola clickbait") — dřív chyběly, takže Gita 4
+  byla v CEO tabulkách podhodnocená o audio přepis (jeden z nejpoužívanějších
+  nástrojů).
+- `audio_transcriptions` má datum ve sloupci `uploaded_at`, ne `created_at`.
+  Přidána mapa `GITA4_DATE_COL` + helper `_g4_date()`; `_read_gita4_month`
+  i `db_month_range` teď používají správný datový sloupec per tabulka.
+- Nutný restart MCP serveru + přepočet cache Gity 4 (`gita_cache_refresh`,
+  příp. plný `naplnit_cache.bat`), aby se historie doplnila.
+
+## [0.2.1] — 2026-09-07
+- Oprava `gita_cache_refresh` (padalo na `KeyError: 0`): spojení používá
+  `DictCursor`, takže řádky jsou slovníky, ale refresh na ně sahal přes číselný
+  index `r[0]`/`r[1]`.
+  - `gita_cache.py`: `_read_gita3_month` a `_read_gita4_month` čtou po názvech
+    sloupců (`r["email"]`, `r["requests"]`, `r["tool"]`).
+  - `db_month_range`: přidány aliasy `mn`/`mx`, vrací `(row["mn"], row["mx"])`
+    místo slovníku (opravuje i rozbalení `lo, hi` v `naplnit_cache.py`).
+- Nutný restart MCP serveru (Claude Desktop), aby se oprava projevila.
+
 ## [0.2.0] — 2026-08-07
 - Z projektu udělán přenositelný balíček: `setup.bat` (instalace na novém PC),
   `vypis_config.py` (vypíše config pro Claude Desktop se správnou cestou)

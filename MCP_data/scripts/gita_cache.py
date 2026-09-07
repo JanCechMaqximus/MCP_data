@@ -79,7 +79,19 @@ GITA4_TOOL_TABLES = {
     "canva_generation_requests": "Canva",
     "canva_video_generation_requests": "Canva video",
     "video_generation_requests": "Video",
+    "audio_transcriptions": "Z audio do textu",
+    "clickbait_check_requests": "Kontrola clickbait",
 }
+
+# Některé tabulky Gity 4 nemají 'created_at' — mají vlastní sloupec s datem.
+GITA4_DATE_COL = {
+    "audio_transcriptions": "uploaded_at",
+}
+
+
+def _g4_date(tbl: str) -> str:
+    """Vrátí název sloupce s datem pro danou tabulku Gity 4 (default 'created_at')."""
+    return GITA4_DATE_COL.get(tbl, "created_at")
 
 
 # --- Schéma cache -----------------------------------------------------------
@@ -180,7 +192,7 @@ def _read_gita3_month(db_conn, start, end):
             "GROUP BY LOWER(u.email)",
             (start, end),
         )
-        user_rows = [(r[0], int(r[1])) for r in cur.fetchall() if r[0]]
+        user_rows = [(r["email"], int(r["requests"])) for r in cur.fetchall() if r["email"]]
     with db_conn.cursor() as cur:
         cur.execute(
             f"SELECT {_TOOL_LABEL} AS tool, COUNT(*) AS requests "
@@ -189,7 +201,7 @@ def _read_gita3_month(db_conn, start, end):
             f"GROUP BY tool",
             (start, end),
         )
-        tool_rows = [(str(r[0]), int(r[1])) for r in cur.fetchall()]
+        tool_rows = [(str(r["tool"]), int(r["requests"])) for r in cur.fetchall()]
     return user_rows, tool_rows
 
 
@@ -198,8 +210,9 @@ def _read_gita4_month(db_conn, start, end):
     # union všech tabulek nástrojů (user_id, created_at), filtr na měsíc uvnitř
     uparts, uargs = [], []
     for tbl in GITA4_TOOL_TABLES:
-        uparts.append(f"SELECT user_id, created_at FROM {tbl} "
-                      f"WHERE created_at >= %s AND created_at < %s")
+        dc = _g4_date(tbl)
+        uparts.append(f"SELECT user_id FROM {tbl} "
+                      f"WHERE {dc} >= %s AND {dc} < %s")
         uargs += [start, end]
     union = " UNION ALL ".join(uparts)
 
@@ -210,17 +223,18 @@ def _read_gita4_month(db_conn, start, end):
             f"GROUP BY LOWER(u.email)",
             uargs,
         )
-        user_rows = [(r[0], int(r[1])) for r in cur.fetchall() if r[0]]
+        user_rows = [(r["email"], int(r["requests"])) for r in cur.fetchall() if r["email"]]
 
     # nástroje: počet za měsíc pro každou tabulku zvlášť
     tparts, targs = [], []
     for tbl, label in GITA4_TOOL_TABLES.items():
+        dc = _g4_date(tbl)
         tparts.append(f"SELECT %s AS tool, COUNT(*) AS requests FROM {tbl} "
-                      f"WHERE created_at >= %s AND created_at < %s")
+                      f"WHERE {dc} >= %s AND {dc} < %s")
         targs += [label, start, end]
     with db_conn.cursor() as cur:
         cur.execute(" UNION ALL ".join(tparts), targs)
-        tool_rows = [(str(r[0]), int(r[1])) for r in cur.fetchall() if int(r[1]) > 0]
+        tool_rows = [(str(r["tool"]), int(r["requests"])) for r in cur.fetchall() if int(r["requests"]) > 0]
     return user_rows, tool_rows
 
 
@@ -246,16 +260,17 @@ def _write_month(cache, database, month, user_rows, tool_rows):
 def db_month_range(db_conn, database: str):
     """Zjistí první a poslední měsíc s daty v databázi (podle schématu)."""
     if database == "gita4":
-        parts = [f"SELECT created_at FROM {t}" for t in GITA4_TOOL_TABLES]
-        sql = ("SELECT DATE_FORMAT(MIN(created_at),'%Y-%m'), "
-               "DATE_FORMAT(MAX(created_at),'%Y-%m') FROM ("
+        parts = [f"SELECT {_g4_date(t)} AS created_at FROM {t}" for t in GITA4_TOOL_TABLES]
+        sql = ("SELECT DATE_FORMAT(MIN(created_at),'%Y-%m') AS mn, "
+               "DATE_FORMAT(MAX(created_at),'%Y-%m') AS mx FROM ("
                + " UNION ALL ".join(parts) + ") x")
     else:
-        sql = ("SELECT DATE_FORMAT(MIN(created_at),'%Y-%m'), "
-               "DATE_FORMAT(MAX(created_at),'%Y-%m') FROM request")
+        sql = ("SELECT DATE_FORMAT(MIN(created_at),'%Y-%m') AS mn, "
+               "DATE_FORMAT(MAX(created_at),'%Y-%m') AS mx FROM request")
     with db_conn.cursor() as cur:
         cur.execute(sql)
-        return cur.fetchone()
+        row = cur.fetchone()
+        return (row["mn"], row["mx"])
 
 
 # --- Čtení z cache ----------------------------------------------------------
