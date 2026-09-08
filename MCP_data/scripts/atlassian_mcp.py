@@ -99,15 +99,26 @@ def _request(method: str, url: str, **kwargs) -> Any:
     if "json" in kwargs:
         headers["Content-Type"] = "application/json"
     headers.update(kwargs.pop("headers", {}))
-    proxies = _proxies()
-    if proxies is not None:
-        kwargs.setdefault("proxies", proxies)
-    # Volitelně vypnout ověřování TLS (firemní MITM proxy s vlastní CA).
     if os.getenv("ATLASSIAN_INSECURE_TLS", "").lower() in ("1", "true", "yes"):
         kwargs.setdefault("verify", False)
-    resp = requests.request(
-        method, url, auth=_auth(), headers=headers, timeout=_TIMEOUT, **kwargs
-    )
+    proxies = _proxies()
+
+    def _do(use_proxy: bool):
+        kw = dict(kwargs)
+        # use_proxy=False => vynutit přímé spojení (ignorovat i proxy z prostředí)
+        kw["proxies"] = proxies if (use_proxy and proxies) else {"http": None, "https": None}
+        return requests.request(
+            method, url, auth=_auth(), headers=headers, timeout=_TIMEOUT, **kw
+        )
+
+    # Nejdřív zkus napřímo (funguje doma/bez firemní sítě). Když spojení selže
+    # a máme nakonfigurovanou proxy, zkus to ještě přes ni (firma/VPN).
+    try:
+        resp = _do(use_proxy=False)
+    except (requests.exceptions.ConnectionError, requests.exceptions.Timeout):
+        if not proxies:
+            raise
+        resp = _do(use_proxy=True)
     if resp.status_code >= 400:
         # Zkus vytáhnout smysluplnou hlášku z těla odpovědi.
         detail = resp.text
