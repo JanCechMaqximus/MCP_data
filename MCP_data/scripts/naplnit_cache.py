@@ -32,6 +32,7 @@ def connect(prefix: str):
         host=os.getenv(f"{prefix}_HOST"), port=int(os.getenv(f"{prefix}_PORT", "3306")),
         user=os.getenv(f"{prefix}_USER"), password=os.getenv(f"{prefix}_PASSWORD"),
         database=os.getenv(f"{prefix}_DATABASE"), charset="utf8mb4",
+        cursorclass=pymysql.cursors.DictCursor,
         connect_timeout=10, read_timeout=300,
     )
 

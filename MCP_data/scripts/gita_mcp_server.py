@@ -446,5 +446,16 @@ def _shift_month(month: str, delta: int) -> str:
     return f"{idx // 12:04d}-{idx % 12 + 1:02d}"
 
 
+# --- Atlassian nástroje (Jira + Confluence) --------------------------------
+# Načteno z modulu atlassian_mcp.py. V try/except, aby chybějící závislost
+# (requests) nebo špatná konfigurace nepoložila celý server.
+try:
+    import atlassian_mcp
+    atlassian_mcp.register(mcp)
+except Exception as _atl_e:  # noqa: BLE001
+    import sys as _sys
+    print(f"[gita_mcp] Atlassian nastroje se nenacetly: {_atl_e}", file=_sys.stderr)
+
+
 if __name__ == "__main__":
     mcp.run()

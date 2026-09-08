@@ -11,3 +11,6 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+
+# Pomocne soubory prenosu (nepatri do gitu)
+*.b64

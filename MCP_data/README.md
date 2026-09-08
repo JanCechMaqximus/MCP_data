@@ -35,7 +35,26 @@ který zůstává mimo git.
 - `gita_describe_table` — struktura tabulky (sloupce, typy, klíče)
 - `gita_run_query` — spustí **čtecí** SQL dotaz (jen SELECT/SHOW/DESCRIBE/EXPLAIN/WITH)
 
-> **Bezpečnost:** server je pouze pro čtení. Jakýkoli pokus o zápis nebo mazání
+> **Bezpečnost:** server je pouze pro čtení.
+
+### Atlassian (Jira + Confluence)
+
+Kromě databází umí server sáhnout i na Jiru a Confluence — a to i na **dva různé**
+Atlassian weby najednou (např. Jira na jednom, Confluence na druhém). Autentizace
+je přes jeden **Atlassian API token** (viz `scripts/.env`, klíče `ATLASSIAN_*`,
+`JIRA_BASE_URL`, `CONFLUENCE_BASE_URL`). Tahle část umí **čtení i zápis**:
+
+- `jira_search` — hledání issue přes JQL
+- `jira_get_issue` — detail issue včetně popisu a komentářů
+- `jira_create_issue` — založení nového issue
+- `jira_update_issue` — úprava polí issue (název, popis, štítky…)
+- `jira_add_comment` — přidání komentáře
+- `jira_transition_issue` — změna stavu (např. na „Hotovo“)
+- `confluence_search` — hledání stránek přes CQL
+- `confluence_get_page` — přečtení stránky podle ID
+- `confluence_create_page` — založení nové stránky
+- `confluence_update_page` — úprava stránky (verze se zvýší sama)
+ Jakýkoli pokus o zápis nebo mazání
 > (INSERT, UPDATE, DELETE, DROP…) je odmítnut.
 
 ## Obsah balíčku
@@ -66,3 +85,9 @@ MCP_data/
 - Databáze jsou dostupné jen z firemní sítě / přes VPN. Server proto poběží lokálně
   na počítači, který je na VPN. (Vzdálený přístup z mobilu/webu by vyžadoval trvale
   běžící stroj uvnitř sítě — viz `docs/lessons.md`.)
+
+## Přihlašovací údaje
+
+Reálné údaje (hesla, tokeny) patří **jen** do `scripts/.env` (viz `scripts/.env.example`),
+který je v `.gitignore` a do gitu se nikdy nenahraje. Do README ani jiných
+verzovaných souborů se hesla nepíší.

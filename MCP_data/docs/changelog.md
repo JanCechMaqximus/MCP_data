@@ -12,6 +12,8 @@ Formát verzí: `MAJOR.MINOR.PATCH` (velká změna . nová funkce . oprava).
     starou tabulku bez segmentu jednorázově zahodí (doplní se při syncu).
   - `_read_gita3_month` a `_read_gita4_month` u nástrojů joinují na uživatele
     a odvozují segment z domény e-mailu (`_SEG_CASE`).
+- `naplnit_cache.py` nově připojuje přes `DictCursor` (stejně jako server) —
+  jinak čtecí funkce padaly na „tuple indices must be integers or slices".
 - Vyžaduje restart serveru + přepočet cache (`naplnit_cache.bat` pro plnou
   historii, nebo `gita_cache_refresh` pro poslední měsíce).
 
