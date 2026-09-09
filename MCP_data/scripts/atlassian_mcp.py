@@ -311,6 +311,15 @@ class ConfluenceUpdateInput(BaseModel):
     body_html: str = Field(..., description="Nový obsah ve formátu 'storage' (XHTML).", min_length=1)
 
 
+class ConfluenceReplaceInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=False, extra="forbid")
+    base_url: Optional[str] = Field(default=None, description="Volitelně jiný Atlassian web (celé URL nebo jen hostname).")
+    page_id: str = Field(..., description="ID stránky.", min_length=1)
+    find: str = Field(..., description="Přesný text, který se má najít (ve 'storage' XHTML podobě; české znaky bývají jako entity, např. v&yacute;pisu).", min_length=1)
+    replace: str = Field(..., description="Text, kterým se nahradí (taky ve 'storage' podobě).")
+    expected_count: Optional[int] = Field(default=None, description="Kolik výskytů se očekává. Když skutečný počet nesedí, nic se nezmění (pojistka proti přepsání víc míst).")
+
+
 # --- Registrace nástrojů ---------------------------------------------------
 
 def register(mcp) -> None:
@@ -718,5 +727,50 @@ def register(mcp) -> None:
             data = _request("PUT", get_url, json=payload)
             new_ver = (data.get("version") or {}).get("number", cur_ver + 1)
             return f"✅ Upravena stránka **{title}** (ID {params.page_id}), nová verze {new_ver}."
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+
+    @mcp.tool(
+        name="confluence_replace_text",
+        annotations={"title": "Confluence: najít a nahradit text", "readOnlyHint": False,
+                     "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    )
+    def confluence_replace_text(params: ConfluenceReplaceInput) -> str:
+        """Najde a nahradí přesný text v obsahu Confluence stránky (bez nutnosti
+        posílat celé tělo). Pracuje nad 'storage' formátem (XHTML), takže `find`
+        i `replace` musí být ve stejné podobě (české znaky často jako entity).
+
+        Args:
+            params (ConfluenceReplaceInput): page_id, find, replace, expected_count, base_url
+
+        Returns:
+            str: Kolik výskytů se nahradilo a nové číslo verze, nebo hláška.
+        """
+        try:
+            base = _base("confluence", params.base_url)
+            get_url = f"{base}/wiki/rest/api/content/{params.page_id}"
+            cur = _request("GET", get_url, params={"expand": "body.storage,version"})
+            storage = ((cur.get("body") or {}).get("storage") or {}).get("value", "")
+            cnt = storage.count(params.find)
+            if cnt == 0:
+                return ("Hledaný text nenalezen (0 výskytů) – nic nezměněno. "
+                        "Zkontroluj přesný tvar (pozor na HTML entity ve storage).")
+            if params.expected_count is not None and cnt != params.expected_count:
+                return (f"Nalezeno {cnt} výskytů, ale očekáváno {params.expected_count} "
+                        f"– nic nezměněno (pojistka).")
+            new_storage = storage.replace(params.find, params.replace)
+            cur_ver = (cur.get("version") or {}).get("number", 0)
+            title = cur.get("title")
+            payload = {
+                "id": params.page_id,
+                "type": "page",
+                "title": title,
+                "version": {"number": cur_ver + 1},
+                "body": {"storage": {"value": new_storage, "representation": "storage"}},
+            }
+            data = _request("PUT", get_url, json=payload)
+            new_ver = (data.get("version") or {}).get("number", cur_ver + 1)
+            return (f"✅ Nahrazeno {cnt}× na stránce **{title}** (ID {params.page_id}), "
+                    f"nová verze {new_ver}.")
         except Exception as e:  # noqa: BLE001
             return _err(e)
