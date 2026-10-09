@@ -5,6 +5,15 @@ Formát verzí: `MAJOR.MINOR.PATCH` (velká změna . nová funkce . oprava).
 
 ---
 
+## [0.4.0] — 2026-10-09
+- `monthly_tool` má nově sloupec `users` (počet unikátních uživatelů na nástroj,
+  měsíc a segment) — umožňuje „kolik lidí používá nástroj X" i offline z cache,
+  bez VPN. Pozor: `users` se nedá sčítat přes segmenty ani měsíce.
+  - `_read_gita3_month` i `_read_gita4_month` doplňují `COUNT(DISTINCT user)`.
+  - Migrace v `open_cache` zahodí starou `monthly_tool` i kvůli chybějícímu
+    sloupci `users` (naplní se při přepočtu).
+- Vyžaduje restart serveru + přepočet cache (`naplnit_cache.bat`).
+
 ## [0.3.0] — 2026-09-07
 - `monthly_tool` má nově sloupec `segment` (denik/magaziny/jine) — umožňuje
   rozpad využití nástrojů po segmentech, ne jen dohromady.
