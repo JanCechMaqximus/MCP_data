@@ -14,3 +14,10 @@ venv/
 
 # Pomocne soubory prenosu (nepatri do gitu)
 *.b64
+
+# Interni dokumentace Gity (PDF jsou v Confluence) a zaznam o jejich nahrani
+scripts/*.pdf
+scripts/upload_results.json
+
+# Zalozni kopie stare verze
+scripts/naplnit_cache_puvodni.py

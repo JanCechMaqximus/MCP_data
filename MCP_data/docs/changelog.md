@@ -5,6 +5,16 @@ Formát verzí: `MAJOR.MINOR.PATCH` (velká změna . nová funkce . oprava).
 
 ---
 
+## [0.5.0] — 2026-11-30
+- `naplnit_cache.bat` nově dělá rychlou aktualizaci: přepočítá jen poslední 3 měsíce
+  (aktuální neúplný + 2 předchozí celé). Starší uzavřené měsíce v cache zůstávají.
+  - Když cache dlouho neběžela, dopočítá i všechny měsíce od poslední aktualizace
+    (žádná díra v datech). Prázdná cache → automaticky plná historie.
+- Nový `naplnit_cache_cela_historie.bat` = přepočet celé historie (původní chování).
+  Použít jen při prvním naplnění nebo po změně výpočtu v `gita_cache.py`.
+- `naplnit_cache.py` má volby `--vse` (celá historie) a `--mesice N` (počet měsíců).
+- Záloha původního skriptu: `naplnit_cache_puvodni.py`.
+
 ## [0.4.0] — 2026-10-09
 - `monthly_tool` má nově sloupec `users` (počet unikátních uživatelů na nástroj,
   měsíc a segment) — umožňuje „kolik lidí používá nástroj X" i offline z cache,

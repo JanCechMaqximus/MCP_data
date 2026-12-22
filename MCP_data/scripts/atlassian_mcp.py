@@ -157,15 +157,120 @@ def _err(e: Exception) -> str:
 
 # --- Převody formátů -------------------------------------------------------
 
+_INLINE_RE = re.compile(
+    r"(\[[^\]]+\]\([^)]+\)|\*\*.+?\*\*|`[^`]+`|https?://\S+)"
+)
+_MD_LINK_RE = re.compile(r"^\[([^\]]+)\]\(([^)]+)\)$")
+
+
+def _link_node(text: str, href: str) -> Dict[str, Any]:
+    return {"type": "text", "text": text,
+            "marks": [{"type": "link", "attrs": {"href": href}}]}
+
+
+def _inline_to_adf(text: str) -> List[Dict[str, Any]]:
+    """Řádek textu -> seznam ADF text uzlů.
+
+    Umí **tučně**, `kód`, [popisek](url) a holé https:// odkazy.
+    """
+    nodes: List[Dict[str, Any]] = []
+    for part in _INLINE_RE.split(text):
+        if not part:
+            continue
+
+        m = _MD_LINK_RE.match(part)
+        if m:
+            nodes.append(_link_node(m.group(1), m.group(2)))
+            continue
+
+        if part.startswith(("http://", "https://")):
+            # Koncovou interpunkci nechat mimo odkaz.
+            url = part.rstrip(".,;:!?")
+            trailing = part[len(url):]
+            nodes.append(_link_node(url, url))
+            if trailing:
+                nodes.append({"type": "text", "text": trailing})
+            continue
+
+        if part.startswith("**") and part.endswith("**") and len(part) > 4:
+            nodes.append({"type": "text", "text": part[2:-2],
+                          "marks": [{"type": "strong"}]})
+            continue
+
+        if part.startswith("`") and part.endswith("`") and len(part) > 2:
+            nodes.append({"type": "text", "text": part[1:-1],
+                          "marks": [{"type": "code"}]})
+            continue
+
+        nodes.append({"type": "text", "text": part})
+    return nodes
+
+
 def _text_to_adf(text: str) -> Dict[str, Any]:
-    """Prostý text -> minimální ADF dokument (Jira v3 chce popis/komentář v ADF)."""
-    content = []
-    for line in (text or "").split("\n"):
-        if line.strip():
-            content.append({"type": "paragraph",
-                            "content": [{"type": "text", "text": line}]})
-        else:
-            content.append({"type": "paragraph"})
+    """Text s lehkým markdownem -> ADF dokument (Jira v3 chce popis/komentář v ADF).
+
+    Podporuje:
+      - '# ', '## ', '### ' na začátku řádku -> nadpis
+      - '- ' nebo '* ' -> odrážkový seznam
+      - '1. ' -> číslovaný seznam
+      - **tučně** a `kód` uvnitř řádku
+      - prázdný řádek ukončuje seznam / odděluje bloky
+    """
+    content: List[Dict[str, Any]] = []
+    list_buffer: List[str] = []
+    list_type: Optional[str] = None
+
+    def flush_list() -> None:
+        nonlocal list_buffer, list_type
+        if not list_buffer or not list_type:
+            list_buffer = []
+            list_type = None
+            return
+        items = [{
+            "type": "listItem",
+            "content": [{"type": "paragraph", "content": _inline_to_adf(it)}],
+        } for it in list_buffer]
+        content.append({"type": list_type, "content": items})
+        list_buffer = []
+        list_type = None
+
+    for raw in (text or "").split("\n"):
+        stripped = raw.strip()
+
+        if not stripped:
+            flush_list()
+            continue
+
+        m = re.match(r"^(#{1,6})\s+(.*)$", stripped)
+        if m:
+            flush_list()
+            content.append({
+                "type": "heading",
+                "attrs": {"level": len(m.group(1))},
+                "content": _inline_to_adf(m.group(2)),
+            })
+            continue
+
+        m = re.match(r"^[-*]\s+(.*)$", stripped)
+        if m:
+            if list_type and list_type != "bulletList":
+                flush_list()
+            list_type = "bulletList"
+            list_buffer.append(m.group(1))
+            continue
+
+        m = re.match(r"^\d+[.)]\s+(.*)$", stripped)
+        if m:
+            if list_type and list_type != "orderedList":
+                flush_list()
+            list_type = "orderedList"
+            list_buffer.append(m.group(1))
+            continue
+
+        flush_list()
+        content.append({"type": "paragraph", "content": _inline_to_adf(stripped)})
+
+    flush_list()
     if not content:
         content = [{"type": "paragraph"}]
     return {"type": "doc", "version": 1, "content": content}
@@ -246,6 +351,13 @@ class JiraGetInput(BaseModel):
     response_format: ResponseFormat = Field(default=ResponseFormat.MARKDOWN)
 
 
+class JiraCreateMetaInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    base_url: Optional[str] = Field(default=None, description="Volitelně jiný Atlassian web.")
+    project_key: str = Field(..., description="Klíč projektu, např. 'GITA'.", min_length=1)
+    issue_type: str = Field(default="Úkol", description="Typ issue, např. 'Úkol', 'Task', 'Bug'.")
+
+
 class JiraCreateInput(BaseModel):
     model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
     base_url: Optional[str] = Field(default=None, description="Volitelně jiný Atlassian web (celé URL nebo jen hostname), když dotaz nemá jít na výchozí web z .env. Např. 'newsandmedia.atlassian.net'.")
@@ -253,7 +365,7 @@ class JiraCreateInput(BaseModel):
     issue_type: str = Field(default="Task", description="Typ issue podle názvu, např. 'Task', 'Úkol', 'Bug', 'Sub-task'.")
     summary: str = Field(..., description="Název (shrnutí) issue.", min_length=1)
     description: Optional[str] = Field(default=None, description="Popis issue (prostý text; víc odstavců odděl novým řádkem).")
-    extra_fields_json: Optional[str] = Field(default=None, description="Volitelně další pole jako JSON objekt, např. {\"labels\": [\"AI\"], \"priority\": {\"name\": \"Medium\"}}.")
+    extra_fields_json: Optional[str] = Field(default=None, description="Volitelně další pole jako JSON objekt, např. {\"labels\": [\"AI\"], \"priority\": {\"name\": \"Medium\"}, \"customfield_10071\": {\"value\": \"AI - produktová práce\"}}.")
 
 
 class JiraUpdateInput(BaseModel):
@@ -277,6 +389,14 @@ class JiraTransitionInput(BaseModel):
     base_url: Optional[str] = Field(default=None, description="Volitelně jiný Atlassian web (celé URL nebo jen hostname), když dotaz nemá jít na výchozí web z .env. Např. 'newsandmedia.atlassian.net'.")
     issue_key: str = Field(..., description="Klíč issue.", min_length=1)
     to_status: str = Field(..., description="Cílový stav podle názvu, např. 'Hotovo', 'In Progress'. Když nesedí, nástroj vypíše dostupné přechody.", min_length=1)
+
+
+class JiraLinkInput(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True, extra="forbid")
+    base_url: Optional[str] = Field(default=None, description="Volitelně jiný Atlassian web.")
+    inward_issue: str = Field(..., description="Klíč issue A, např. 'GITA-628'.", min_length=1)
+    outward_issue: str = Field(..., description="Klíč issue B, např. 'GITA-625'.", min_length=1)
+    link_type: str = Field(default="Relates", description="Typ odkazu: 'Relates', 'Blocks', 'Clones', 'Duplicate'. Výchozí 'Relates'.")
 
 
 class ConfluenceSearchInput(BaseModel):
@@ -431,7 +551,7 @@ def register(mcp) -> None:
         try:
             url = f"{_base('jira')}/rest/api/3/issue/{params.issue_key}"
             data = _request("GET", url, params={
-                "fields": "summary,status,issuetype,assignee,reporter,priority,labels,description,created,updated,comment",
+                "fields": "summary,status,issuetype,assignee,reporter,priority,labels,description,created,updated,comment,customfield_10020,customfield_10016",
             })
             f = data.get("fields", {})
             desc = _adf_to_text(f.get("description")).strip()
@@ -448,6 +568,8 @@ def register(mcp) -> None:
                 f"- **Zadavatel:** {(f.get('reporter') or {}).get('displayName')}",
                 f"- **Priorita:** {(f.get('priority') or {}).get('name')}",
                 f"- **Štítky:** {', '.join(f.get('labels') or []) or '—'}",
+                f"- **Story points:** {f.get('customfield_10016') or '—'}",
+                f"- **Sprint:** {', '.join(s.get('name','?') for s in (f.get('customfield_10020') or [])) or '—'}",
                 f"- **Odkaz:** {base}/browse/{data.get('key')}",
                 "",
                 "## Popis",
@@ -464,6 +586,88 @@ def register(mcp) -> None:
         except Exception as e:  # noqa: BLE001
             return _err(e)
 
+    @mcp.tool(
+        name="jira_get_create_meta",
+        annotations={"title": "Jira: zjistit povinná pole pro vytvoření issue", "readOnlyHint": True,
+                     "destructiveHint": False, "idempotentHint": True, "openWorldHint": True},
+    )
+    def jira_get_create_meta(params: JiraCreateMetaInput) -> str:
+        """Zjistí, jaká pole jsou povinná při vytváření issue v daném projektu a typu.
+        Vrátí seznam polí včetně jejich ID, názvu, povinnosti a dostupných hodnot
+        (pro select/radio pole jako je Controlling Category).
+
+        Použij tento nástroj PŘED jira_create_issue, pokud nevíš jaká customfield_*
+        pole projekt vyžaduje a jaké hodnoty přijímají.
+
+        Args:
+            params (JiraCreateMetaInput): project_key, issue_type
+
+        Returns:
+            str: Seznam polí s jejich ID, názvy, povinností a dostupnými hodnotami.
+        """
+        try:
+            base = _base("jira", params.base_url)
+            # Nejdřív zjistíme ID issue typu
+            meta_url = f"{base}/rest/api/3/issue/createmeta"
+            meta = _request("GET", meta_url, params={
+                "projectKeys": params.project_key,
+                "expand": "projects.issuetypes.fields",
+            })
+            projects = meta.get("projects", [])
+            if not projects:
+                return f"Projekt '{params.project_key}' nenalezen nebo nemáš přístup."
+
+            project = projects[0]
+            issue_types = project.get("issuetypes", [])
+            matched_type = next(
+                (it for it in issue_types
+                 if it.get("name", "").lower() == params.issue_type.lower()),
+                None
+            )
+            if not matched_type:
+                available = ", ".join(it.get("name") for it in issue_types)
+                return f"Typ issue '{params.issue_type}' nenalezen. Dostupné typy: {available}"
+
+            fields = matched_type.get("fields", {})
+            lines = [
+                f"# Pole pro vytvoření issue: {params.project_key} / {matched_type.get('name')}",
+                "",
+                "Povinná pole (required: ✅) musíš vždy vyplnit přes extra_fields_json.",
+                "",
+            ]
+
+            for field_id, field_info in fields.items():
+                name = field_info.get("name", field_id)
+                required = "✅ POVINNÉ" if field_info.get("required") else "nepovinné"
+                schema = field_info.get("schema", {})
+                field_type = schema.get("type", "?")
+                custom = schema.get("custom", "")
+
+                # Dostupné hodnoty pro select/option pole
+                allowed = field_info.get("allowedValues", [])
+                values_str = ""
+                if allowed:
+                    vals = []
+                    for v in allowed[:20]:  # max 20 hodnot
+                        val_name = v.get("value") or v.get("name") or v.get("id", "?")
+                        vals.append(f'"{val_name}"')
+                    values_str = f" → hodnoty: {', '.join(vals)}"
+                    if len(allowed) > 20:
+                        values_str += f" ... (+{len(allowed)-20} dalších)"
+
+                lines.append(f"- **{name}** (`{field_id}`) [{required}] typ: {field_type}{' ('+custom+')' if custom else ''}{values_str}")
+
+            lines += [
+                "",
+                "## Jak použít v jira_create_issue",
+                "",
+                "Povinná customfield pole přidej do extra_fields_json, např.:",
+                '`{"assignee": {"accountId": "..."}, "customfield_10071": {"value": "AI - produktová práce"}, "labels": ["AI-produkt"], "priority": {"name": "Medium"}}`',
+            ]
+            return "\n".join(lines)
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+
     # ---------- JIRA (zápis) ----------
 
     @mcp.tool(
@@ -473,6 +677,14 @@ def register(mcp) -> None:
     )
     def jira_create_issue(params: JiraCreateInput) -> str:
         """Vytvoří nové issue v Jiře.
+
+        Před použitím doporučuji zavolat jira_get_create_meta, abys věděl jaká
+        povinná pole projekt vyžaduje (např. Controlling Category = customfield_10071).
+
+        Pro projekt GITA je vždy nutné vyplnit v extra_fields_json:
+          - assignee: {"accountId": "<id>"}
+          - customfield_10071: {"value": "<hodnota Controlling Category>"}
+            Např. "AI - produktová práce", "AI-vývoj" apod. — zjisti přes jira_get_create_meta.
 
         Args:
             params (JiraCreateInput): project_key, issue_type, summary, description, extra_fields_json
@@ -493,10 +705,10 @@ def register(mcp) -> None:
                     fields.update(json.loads(params.extra_fields_json))
                 except json.JSONDecodeError as je:
                     return f"Chyba: extra_fields_json není platný JSON ({je})."
-            url = f"{_base('jira')}/rest/api/3/issue"
+            url = f"{_base('jira', params.base_url)}/rest/api/3/issue"
             data = _request("POST", url, json={"fields": fields})
             key = data.get("key")
-            return f"✅ Vytvořeno issue **{key}**: {_base('jira')}/browse/{key}"
+            return f"✅ Vytvořeno issue **{key}**: {_base('jira', params.base_url)}/browse/{key}"
         except Exception as e:  # noqa: BLE001
             return _err(e)
 
@@ -527,7 +739,7 @@ def register(mcp) -> None:
                     return f"Chyba: fields_json není platný JSON ({je})."
             if not fields:
                 return "Nezadal jsi žádnou změnu (summary, description ani fields_json)."
-            url = f"{_base('jira')}/rest/api/3/issue/{params.issue_key}"
+            url = f"{_base('jira', params.base_url)}/rest/api/3/issue/{params.issue_key}"
             _request("PUT", url, json={"fields": fields})
             return f"✅ Upraveno issue **{params.issue_key}** ({', '.join(fields.keys())})."
         except Exception as e:  # noqa: BLE001
@@ -548,7 +760,7 @@ def register(mcp) -> None:
             str: Potvrzení nebo chyba.
         """
         try:
-            url = f"{_base('jira')}/rest/api/3/issue/{params.issue_key}/comment"
+            url = f"{_base('jira', params.base_url)}/rest/api/3/issue/{params.issue_key}/comment"
             _request("POST", url, json={"body": _text_to_adf(params.body)})
             return f"✅ Komentář přidán k **{params.issue_key}**."
         except Exception as e:  # noqa: BLE001
@@ -569,7 +781,7 @@ def register(mcp) -> None:
             str: Potvrzení, nebo seznam dostupných přechodů, když název nesedí.
         """
         try:
-            url = f"{_base('jira')}/rest/api/3/issue/{params.issue_key}/transitions"
+            url = f"{_base('jira', params.base_url)}/rest/api/3/issue/{params.issue_key}/transitions"
             data = _request("GET", url)
             transitions = data.get("transitions", [])
             match = next(
@@ -584,6 +796,32 @@ def register(mcp) -> None:
                         f"Dostupné přechody: {available}")
             _request("POST", url, json={"transition": {"id": match["id"]}})
             return f"✅ **{params.issue_key}** posunuto na '{match.get('name')}'."
+        except Exception as e:  # noqa: BLE001
+            return _err(e)
+
+    @mcp.tool(
+        name="jira_add_link",
+        annotations={"title": "Jira: propojit issue", "readOnlyHint": False,
+                     "destructiveHint": False, "idempotentHint": False, "openWorldHint": True},
+    )
+    def jira_add_link(params: JiraLinkInput) -> str:
+        """Propojí dvě issue (issue link). Výchozí typ je 'Relates'.
+
+        Args:
+            params (JiraLinkInput): inward_issue, outward_issue, link_type
+
+        Returns:
+            str: Potvrzení nebo chyba.
+        """
+        try:
+            url = f"{_base('jira', params.base_url)}/rest/api/3/issueLink"
+            payload = {
+                "type": {"name": params.link_type},
+                "inwardIssue": {"key": params.inward_issue},
+                "outwardIssue": {"key": params.outward_issue},
+            }
+            _request("POST", url, json=payload)
+            return f"✅ Propojeno: **{params.inward_issue}** → {params.link_type} → **{params.outward_issue}**."
         except Exception as e:  # noqa: BLE001
             return _err(e)
 

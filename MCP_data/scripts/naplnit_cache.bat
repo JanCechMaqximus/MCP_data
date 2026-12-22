@@ -1,6 +1,7 @@
 @echo off
 REM ============================================================
-REM  Prvotni naplneni cache historii Gity (jednorazove).
+REM  Rychla aktualizace cache Gity: posledni 3 mesice
+REM  (aktualni + 2 predchozi). Cela historie: naplnit_cache_cela_historie.bat
 REM  Staci dvojklik. Musis byt na VPN.
 REM ============================================================
 cd /d "%~dp0"
